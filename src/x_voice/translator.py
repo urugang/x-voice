@@ -4,14 +4,32 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from email.utils import parsedate_to_datetime
 from typing import Protocol
 
 from .config import AppConfig
 
 logger = logging.getLogger(__name__)
+
+_GOOGLE_REQUEST_INTERVAL = 1.0
+_GOOGLE_RATE_LIMIT_COOLDOWN = 60.0
+
+
+def _google_retry_after(error: urllib.error.HTTPError) -> float:
+    """Honor Retry-After without retrying sooner than the default cooldown."""
+    value = error.headers.get("Retry-After", "") if error.headers else ""
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - time.time()
+        except (ValueError, TypeError, OverflowError):
+            seconds = 0.0
+    return max(_GOOGLE_RATE_LIMIT_COOLDOWN, seconds)
 
 
 class Translator(Protocol):
@@ -122,6 +140,8 @@ class DefaultTranslator:
 
     def __init__(self, config: AppConfig) -> None:
         self.config = config
+        self._google_next_request_at = 0.0
+        self._google_cooldown_until = 0.0
 
     def _effective_provider(self) -> str:
         provider = self.config.translate_provider
@@ -153,7 +173,14 @@ class DefaultTranslator:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("OpenAI translation failed, falling back to Google Translate: %s", exc)
 
+        if time.monotonic() < self._google_cooldown_until:
+            return text
+
         for attempt in range(2):
+            delay = self._google_next_request_at - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            self._google_next_request_at = time.monotonic() + _GOOGLE_REQUEST_INTERVAL
             try:
                 return _translate_google(
                     stripped,
@@ -161,7 +188,22 @@ class DefaultTranslator:
                     proxy_url=self.config.proxy_url,
                 )
             except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+                if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+                    cooldown = _google_retry_after(exc)
+                    exc.close()
+                    self._google_cooldown_until = time.monotonic() + cooldown
+                    logger.warning(
+                        "Google Translate rate limited (HTTP 429); pausing Google requests "
+                        "for %.0fs and keeping original text during cooldown. "
+                        "For Chinese translation, configure X_VOICE_LLM_API_KEY, "
+                        "X_VOICE_LLM_BASE_URL and X_VOICE_LLM_MODEL in .env.",
+                        cooldown,
+                    )
+                    return text
+                if isinstance(exc, urllib.error.HTTPError):
+                    exc.close()
                 if attempt == 0:
+                    time.sleep(1.0)
                     continue
                 logger.warning("Google translation failed, keeping original text: %s", exc)
         return text

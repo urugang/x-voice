@@ -47,12 +47,20 @@ def build_audio_env() -> dict[str, str]:
 
 
 def resolve_player_command(audio_path: Path) -> list[str]:
-    """Choose an installed CLI audio player for silent playback."""
+    """Choose a synchronous CLI player, including mpv for Android audio output."""
     if shutil.which("ffplay"):
         return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", str(audio_path)]
+    if shutil.which("mpv"):
+        return [
+            "mpv", "--no-config", "--no-video", "--no-terminal", "--audio-display=no",
+            "--", str(audio_path),
+        ]
     if shutil.which("mpg123"):
         return ["mpg123", "-q", str(audio_path)]
-    raise TTSPlaybackError("No supported audio player found (expected `ffplay` or `mpg123`).")
+    raise TTSPlaybackError(
+        "No supported audio player found (expected `ffplay`, `mpv` or `mpg123`). "
+        "On Termux, install mpv with `pkg install mpv`."
+    )
 
 
 async def _synthesize_once(

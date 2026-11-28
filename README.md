@@ -17,7 +17,7 @@
 ## 环境要求
 
 - Python `>= 3.10`
-- 音频播放器：`ffplay`（来自 `ffmpeg`）或 `mpg123`
+- 音频播放器：`ffplay`（来自 `ffmpeg`）、`mpv` 或 `mpg123`，按此顺序自动选择；Termux 推荐 `pkg install mpv`
 - 网络代理：默认使用 `http://localhost:10809`（可通过 `.env` 或 `--proxy none` 关闭）
 - 登录态：本机浏览器已登录 `x.com`，或在 `.env` 中手动填写 `TWITTER_AUTH_TOKEN` 与 `TWITTER_CT0`
 
@@ -212,3 +212,8 @@ uv run python -W error::ResourceWarning -m unittest discover -s tests -v
    - 检查本地 `10809` 代理是否已启动；如代理端口不同或无需代理，在 `.env` 修改 `X_VOICE_PROXY` 或使用 `--proxy none`。
 3. **后台 `systemd` 运行无声音**：
    - 确认本机桌面音频服务（PipeWire/PulseAudio）正常且已安装 `ffplay` 或 `mpg123`；可通过 `journalctl --user -u x-voice.service -n 50` 查看详细日志。
+4. **翻译出现 `HTTP Error 429: Too Many Requests`**：
+   - Google 免费翻译接口正在限流，可能与代理出口 IP 的共享流量有关。程序将 Google 请求间隔保持在至少 1 秒；收到 429 后暂停请求至少 60 秒（服务端 `Retry-After` 更长时遵守该时间），期间保留原文播报，冷却后自动尝试恢复翻译。
+   - 若需要持续中文翻译，在 `.env` 中配置 `X_VOICE_TRANSLATE_PROVIDER=openai`、`X_VOICE_LLM_BASE_URL`、`X_VOICE_LLM_API_KEY` 和 `X_VOICE_LLM_MODEL`，使用已有的 OpenAI 兼容翻译服务。`--no-translate` 可直接关闭翻译、播报原文。
+5. **播放报 `out123 error 3: failure loading driver`**：
+   - 这是 `mpg123` 无法加载音频输出驱动。在 Termux 中执行 `pkg install mpv` 后重新运行，程序会优先使用支持 Android 音频输出的 `mpv`，并等待每条音频播放结束后再播下一条。
