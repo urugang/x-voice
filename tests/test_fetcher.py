@@ -171,6 +171,32 @@ class FetcherTests(unittest.TestCase):
 
         self.assertEqual([r.id for r in replies], ["r1", "r2"])
 
+    def test_check_auth_status_prints_tokens(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "twitter"
+            fake_bin.write_text("", encoding="utf-8")
+            cfg = fetcher.AppConfig(
+                project_root=Path(tmp),
+                data_dir=Path(tmp) / "data",
+                db_path=Path(tmp) / "data" / "state.db",
+                lock_path=Path(tmp) / "data" / "x-voice.lock",
+                twitter_bin=fake_bin,
+            )
+            fake_proc = mock.MagicMock(returncode=0, stdout="ok: true", stderr="")
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {"TWITTER_AUTH_TOKEN": "dummy_auth_tok", "TWITTER_CT0": "dummy_ct0_val"},
+                ),
+                mock.patch("subprocess.run", return_value=fake_proc),
+            ):
+                ok, output = fetcher.check_auth_status(cfg)
+
+        self.assertTrue(ok)
+        self.assertIn("ok: true", output)
+        self.assertIn("TWITTER_AUTH_TOKEN=dummy_auth_tok", output)
+        self.assertIn("TWITTER_CT0=dummy_ct0_val", output)
+
 
 if __name__ == "__main__":
     unittest.main()

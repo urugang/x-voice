@@ -372,6 +372,37 @@ class RunnerTests(unittest.TestCase):
                 {"m1", "r1", "r2"},
             )
 
+    def test_format_display_line_appends_tweet_url(self) -> None:
+        from x_voice.fetcher import TweetItem
+        from x_voice.formatter import SpeechItem
+        from x_voice.tts import format_display_line
+
+        main_item = SpeechItem(
+            tweet=TweetItem("12345", "hello", "Alice", "alice", "", "", lang="en"),
+            lang="zh",
+            voice="zh-CN-XiaoxiaoNeural",
+            speech_text="Alice 说：你好",
+            source_lang="en",
+            translated=True,
+        )
+        reply_item = SpeechItem(
+            tweet=TweetItem("67890", "hi", "Bob", "bob", "", "", lang="zh"),
+            lang="zh",
+            voice="zh-CN-XiaoxiaoNeural",
+            speech_text="第 1 条跟帖，Bob 说：嗨",
+            is_reply=True,
+            reply_index=1,
+            parent_tweet_id="12345",
+        )
+        self.assertEqual(
+            format_display_line("1/2", main_item),
+            "[1/2] @alice [译自en] Alice 说：你好 https://x.com/alice/status/12345",
+        )
+        self.assertEqual(
+            format_display_line("1.1", reply_item),
+            "  ↳ [1.1] @bob 第 1 条跟帖，Bob 说：嗨 https://x.com/bob/status/67890",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

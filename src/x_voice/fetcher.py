@@ -122,6 +122,15 @@ class TweetItem:
     article_text: str | None = None
     is_promoted: bool = False
 
+    @property
+    def url(self) -> str:
+        """Canonical X/Twitter status URL for this tweet."""
+        if not self.id:
+            return ""
+        if self.author_screen_name:
+            return f"https://x.com/{self.author_screen_name}/status/{self.id}"
+        return f"https://x.com/i/web/status/{self.id}"
+
 
 def _to_tweet_item(raw: dict[str, Any]) -> TweetItem:
     author = raw.get("author") or {}
@@ -259,14 +268,31 @@ def fetch_tweet_replies(
     return replies
 
 
+def _extract_fallback_browser_tokens() -> dict[str, str]:
+    """Try extracting Twitter tokens via twitter_cli when XDG Firefox has none."""
+    try:
+        from twitter_cli.auth import extract_from_browser
+
+        cookies, _ = extract_from_browser()
+        if cookies and cookies.get("auth_token") and cookies.get("ct0"):
+            return {
+                "TWITTER_AUTH_TOKEN": cookies["auth_token"],
+                "TWITTER_CT0": cookies["ct0"],
+            }
+    except Exception:
+        pass
+    return {}
+
+
 def check_auth_status(config: AppConfig) -> tuple[bool, str]:
-    """Check whether twitter-cli has valid X session cookies."""
+    """Check whether twitter-cli has valid X session cookies and append tokens."""
     if not config.twitter_bin.exists():
         return False, f"twitter-cli binary not found at {config.twitter_bin}"
+    env = _build_twitter_env(config)
     try:
         proc = subprocess.run(
             [str(config.twitter_bin), "status"],
-            env=_build_twitter_env(config),
+            env=env,
             capture_output=True,
             text=True,
             timeout=30,
@@ -275,5 +301,24 @@ def check_auth_status(config: AppConfig) -> tuple[bool, str]:
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"Failed to run status check: {exc}"
 
+    ok = proc.returncode == 0
     output = (proc.stdout or proc.stderr or "").strip()
-    return proc.returncode == 0, output
+
+    auth_token = env.get("TWITTER_AUTH_TOKEN", "")
+    ct0 = env.get("TWITTER_CT0", "")
+    if ok and not (auth_token and ct0):
+        fallback = _extract_fallback_browser_tokens()
+        auth_token = auth_token or fallback.get("TWITTER_AUTH_TOKEN", "")
+        ct0 = ct0 or fallback.get("TWITTER_CT0", "")
+
+    token_lines = []
+    if auth_token:
+        token_lines.append(f"TWITTER_AUTH_TOKEN={auth_token}")
+    if ct0:
+        token_lines.append(f"TWITTER_CT0={ct0}")
+
+    if token_lines:
+        token_block = "\n".join(token_lines)
+        output = f"{output}\n{token_block}" if output else token_block
+
+    return ok, output

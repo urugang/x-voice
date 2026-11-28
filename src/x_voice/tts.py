@@ -121,15 +121,17 @@ def play_audio(audio_path: Path) -> None:
         raise RuntimeError(f"Audio player exited with {proc.returncode}: {detail}")
 
 
-def format_display_line(label: str, item: SpeechItem) -> str:
-    """Format a concise status line showing the spoken Chinese text."""
+def format_display_line(label: str, item: SpeechItem, voice_suffix: str = "") -> str:
+    """Format a concise status line showing the spoken Chinese text and tweet URL."""
     tag = f"[译自{item.source_lang}] " if item.translated and item.source_lang else ""
     handle = f"@{item.tweet.author_screen_name}" if item.tweet.author_screen_name else ""
+    url_part = f" {item.tweet.url}" if item.tweet.url else ""
+    voice_part = f" ({voice_suffix})" if voice_suffix else ""
     if item.is_reply:
         prefix = f"  ↳ [{label}] {handle}".strip()
-        return f"  {prefix} {tag}{item.speech_text}"
+        return f"  {prefix} {tag}{item.speech_text}{voice_part}{url_part}"
     prefix = f"[{label}] {handle}".strip()
-    return f"{prefix} {tag}{item.speech_text}"
+    return f"{prefix} {tag}{item.speech_text}{voice_part}{url_part}"
 
 
 def prepare_audio(
@@ -199,7 +201,7 @@ def speak_item(
     Returns True if spoken (or previewed in dry_run) successfully.
     """
     if dry_run:
-        print(f"{format_display_line(label, item)} ({item.voice})", flush=True)
+        print(format_display_line(label, item, voice_suffix=item.voice), flush=True)
         return True
 
     resolve_player_command(Path("/dev/null"))
