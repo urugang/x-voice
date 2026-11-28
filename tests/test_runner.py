@@ -17,6 +17,42 @@ class _FakeTranslator:
 
 
 class RunnerTests(unittest.TestCase):
+    def test_official_ads_skip_translation_and_replies_without_using_speak_slots(self) -> None:
+        from unittest import mock
+
+        from x_voice.fetcher import TweetItem
+        from x_voice.store import SeenStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            json_path = root / "feed.json"
+            json_path.write_text(json.dumps([
+                {"id": "ad", "text": "Sponsored product", "isPromoted": True},
+                {"id": "normal", "text": "Thoughts on advertising", "lang": "en"},
+            ]), encoding="utf-8")
+            config = AppConfig(root, root, root / "state.db", root / "lock", root / "twitter",
+                               max_speak_per_run=1, max_replies_per_tweet=1)
+            translator = mock.Mock()
+            translator.translate_to_zh.side_effect = lambda text, source_lang="auto": f"译文：{text}"
+            replies = mock.Mock(return_value=[
+                TweetItem("ad-reply", "Promoted reply", "A", "a", "", "", is_promoted=True),
+                TweetItem("reply", "A regular reply", "B", "b", "", ""),
+            ])
+            spoken = []
+
+            def speaker(items, _config, dry_run=False):
+                spoken.extend(item.tweet.id for item in items)
+                return items
+
+            count = run_once(config, input_json=json_path, speaker=speaker,
+                             translator=translator, reply_fetcher=replies)
+            self.assertEqual(count, 2)
+            self.assertEqual(spoken, ["normal", "reply"])
+            replies.assert_called_once_with(config, "normal", count=5)
+            self.assertEqual([call.args[0] for call in translator.translate_to_zh.call_args_list],
+                             ["Thoughts on advertising", "A regular reply"])
+            self.assertEqual(SeenStore(config.db_path).get_seen_ids(["ad", "ad-reply"]), {"ad", "ad-reply"})
+
     def test_run_once_deduplicates_and_caps_speak_count(self) -> None:
         fixture = [
             {

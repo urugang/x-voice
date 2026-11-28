@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .ads import is_promoted_content
 from .config import AppConfig
+
+logger = logging.getLogger(__name__)
 
 
 class FetchError(RuntimeError):
@@ -115,6 +120,7 @@ class TweetItem:
     quoted_text: str | None = None
     article_title: str | None = None
     article_text: str | None = None
+    is_promoted: bool = False
 
 
 def _to_tweet_item(raw: dict[str, Any]) -> TweetItem:
@@ -147,6 +153,7 @@ def _to_tweet_item(raw: dict[str, Any]) -> TweetItem:
         quoted_text=quoted_text,
         article_title=(str(raw.get("articleTitle")).strip() if raw.get("articleTitle") else None),
         article_text=(str(raw.get("articleText")).strip() if raw.get("articleText") else None),
+        is_promoted=is_promoted_content(raw),
     )
 
 
@@ -180,7 +187,11 @@ def _run_twitter_json(config: AppConfig, subcommand_args: list[str]) -> list[Twe
             "Run `.venv/bin/pip install twitter-cli` or set X_VOICE_TWITTER_BIN."
         )
 
-    cmd = [str(config.twitter_bin), *subcommand_args]
+    if os.environ.get("X_VOICE_TWITTER_BIN"):
+        # Keep custom executables supported; their JSON must preserve ad markers.
+        cmd = [str(config.twitter_bin), *subcommand_args]
+    else:
+        cmd = [sys.executable, "-m", "x_voice.twitter_cli", *subcommand_args]
     try:
         proc = subprocess.run(
             cmd,
@@ -200,6 +211,9 @@ def _run_twitter_json(config: AppConfig, subcommand_args: list[str]) -> list[Twe
         raise FetchError(
             f"twitter-cli exited with code {proc.returncode}: {detail or 'unknown error'}"
         )
+
+    if proc.stderr.strip():
+        logger.warning("twitter-cli: %s", proc.stderr.strip())
 
     return parse_tweets_json(proc.stdout)
 

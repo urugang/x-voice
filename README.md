@@ -9,6 +9,7 @@
 - **自动中文翻译与同步输出**：非中文推文与跟帖默认自动翻译成简体中文（支持免费 Google 翻译，也支持配置 OpenAI 兼容 LLM 接口），播报的同时在标准输出打印层次化中文文本。
 - **Firefox / Chromium Cookie 兼容**：自动读取环境变量或本机浏览器登录态，兼容新版 Firefox XDG（`~/.config/mozilla/firefox`）及 Flatpak 配置目录。
 - **SQLite 增量去重**：在 `data/state.db` 中持久化已播报与已见推文/跟帖 ID，避免重复播报。
+- **自动跳过推广广告**：在解析 X 原始响应时过滤带官方推广标记的主推文和跟帖，广告不占播报名额，也不触发翻译、语音合成或跟帖抓取。普通帖子中的未标记软广暂不自动识别。
 - **语音友好文本清洗**：自动去除 `https://t.co/...` 短链、Emoji、HTML 实体、跟帖开头的 `@mention` 堆砌与 `#` 标签，支持转发与引用推文拼接。
 - **默认代理与防重入锁**：默认使用 `http://localhost:10809` 代理访问 X、翻译服务与 `edge-tts`（含 `systemd --user` 后台服务）；通过 `fcntl.flock` 文件锁防止前一次播报未完成时定时任务并发重入。
 
@@ -217,3 +218,6 @@ uv run python -W error::ResourceWarning -m unittest discover -s tests -v
    - 若需要持续中文翻译，在 `.env` 中配置 `X_VOICE_TRANSLATE_PROVIDER=openai`、`X_VOICE_LLM_BASE_URL`、`X_VOICE_LLM_API_KEY` 和 `X_VOICE_LLM_MODEL`，使用已有的 OpenAI 兼容翻译服务。`--no-translate` 可直接关闭翻译、播报原文。
 5. **播放报 `out123 error 3: failure loading driver`**：
    - 这是 `mpg123` 无法加载音频输出驱动。在 Termux 中执行 `pkg install mpv` 后重新运行，程序会优先使用支持 Android 音频输出的 `mpv`，并等待每条音频播放结束后再播下一条。
+6. **广告过滤范围**：
+   - 默认抓取会请求排除推广内容，并在 `twitter-cli` 丢弃广告元数据前再次过滤。`--input-json` 也支持 `isPromoted`、`is_promoted`、`promotedMetadata` 等明确标记。不会仅凭正文中出现「广告」或产品名称就跳过帖子。
+   - 若设置了 `X_VOICE_TWITTER_BIN`，会使用该自定义程序；它需要在输出 JSON 中保留广告标记，程序才能识别并跳过。

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import http.cookiejar
+import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -34,6 +37,34 @@ def _make_cookie(domain: str, name: str, value: str) -> http.cookiejar.Cookie:
 
 
 class FetcherTests(unittest.TestCase):
+    def test_parse_tweets_json_preserves_promotion_flags(self) -> None:
+        tweets = fetcher.parse_tweets_json(json.dumps([
+            {"id": "ad1", "text": "Buy now", "isPromoted": True},
+            {"id": "ad2", "text": "Buy now", "promotedMetadata": {}},
+            {"id": "organic", "text": "My thoughts on ads", "isPromoted": "false"},
+        ]))
+        self.assertEqual([tweet.is_promoted for tweet in tweets], [True, True, False])
+
+    def test_fetch_uses_filtering_adapter_and_preserves_custom_executable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "twitter"
+            binary.touch()
+            config = fetcher.AppConfig(root, root, root / "state.db", root / "lock", binary)
+            for custom in (False, True):
+                with (
+                    self.subTest(custom=custom),
+                    mock.patch.dict(os.environ, {"X_VOICE_TWITTER_BIN": str(binary)} if custom else {}, clear=True),
+                    mock.patch.object(fetcher, "_build_twitter_env", return_value={}),
+                    mock.patch.object(fetcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "[]", "")) as run,
+                ):
+                    self.assertEqual(fetcher.fetch_timeline(config), [])
+                    cmd = run.call_args.args[0]
+                    if custom:
+                        self.assertEqual(cmd[:2], [str(binary), "feed"])
+                    else:
+                        self.assertEqual(cmd[:4], [sys.executable, "-m", "x_voice.twitter_cli", "feed"])
+
     def test_candidate_firefox_cookie_files_finds_xdg_profile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             xdg_root = Path(tmp) / "xdg_config"

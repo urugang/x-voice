@@ -106,7 +106,7 @@ def is_speakable_tweet(
     is_reply: bool = False,
 ) -> bool:
     """Return True if a tweet has readable content and is not skipped by config."""
-    if config.skip_retweets and tweet.is_retweet:
+    if tweet.is_promoted or (config.skip_retweets and tweet.is_retweet):
         return False
     body, quoted_body = _extract_bodies(tweet, is_reply=is_reply)
     return bool(body or quoted_body)
@@ -145,7 +145,7 @@ def build_speech_item(
     parent_tweet_id: str = "",
 ) -> SpeechItem | None:
     """Convert a TweetItem into a SpeechItem, translating non-Chinese content to Chinese."""
-    if config.skip_retweets and tweet.is_retweet:
+    if tweet.is_promoted or (config.skip_retweets and tweet.is_retweet):
         return None
 
     body, quoted_body = _extract_bodies(tweet, is_reply=is_reply)

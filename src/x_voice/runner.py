@@ -199,6 +199,10 @@ def run_once(
             else:
                 skipped_tweets.append(tweet)
 
+        promoted_count = sum(tweet.is_promoted for tweet in skipped_tweets)
+        if promoted_count:
+            logger.info("Skipped %d promoted tweets.", promoted_count)
+
         speak_limit = max_speak if max_speak is not None else config.max_speak_per_run
         selected_tweets = candidates[:speak_limit]
         overflow_tweets = candidates[speak_limit:]
