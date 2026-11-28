@@ -1,0 +1,11 @@
+[Unit]
+Description=Run X-Voice every 10 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=10min
+RandomizedDelaySec=15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

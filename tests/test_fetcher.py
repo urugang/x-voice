@@ -1,0 +1,107 @@
+"""Tests for XDG Firefox cookie discovery and fetcher environment building."""
+
+from __future__ import annotations
+
+import http.cookiejar
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from x_voice import fetcher
+
+
+def _make_cookie(domain: str, name: str, value: str) -> http.cookiejar.Cookie:
+    return http.cookiejar.Cookie(
+        version=0,
+        name=name,
+        value=value,
+        port=None,
+        port_specified=False,
+        domain=domain,
+        domain_specified=True,
+        domain_initial_dot=domain.startswith("."),
+        path="/",
+        path_specified=True,
+        secure=True,
+        expires=None,
+        discard=False,
+        comment=None,
+        comment_url=None,
+        rest={},
+    )
+
+
+class FetcherTests(unittest.TestCase):
+    def test_candidate_firefox_cookie_files_finds_xdg_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            xdg_root = Path(tmp) / "xdg_config"
+            profile_dir = xdg_root / "mozilla" / "firefox" / "abc123.default-release"
+            profile_dir.mkdir(parents=True)
+            cookie_file = profile_dir / "cookies.sqlite"
+            cookie_file.write_text("", encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(xdg_root)}):
+                found = fetcher._candidate_firefox_cookie_files()
+
+            self.assertIn(cookie_file, found)
+
+    def test_extract_firefox_xdg_auth_returns_tokens(self) -> None:
+        jar = http.cookiejar.CookieJar()
+        jar.set_cookie(_make_cookie(".x.com", "auth_token", "tok123"))
+        jar.set_cookie(_make_cookie(".x.com", "ct0", "csrf456"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cookie_file = Path(tmp) / "cookies.sqlite"
+            cookie_file.write_text("", encoding="utf-8")
+            with (
+                mock.patch.object(
+                    fetcher, "_candidate_firefox_cookie_files", return_value=[cookie_file]
+                ),
+                mock.patch("browser_cookie3.firefox", return_value=jar),
+            ):
+                tokens = fetcher._extract_firefox_xdg_auth()
+
+        self.assertEqual(
+            tokens,
+            {"TWITTER_AUTH_TOKEN": "tok123", "TWITTER_CT0": "csrf456"},
+        )
+
+    def test_build_twitter_env_preserves_explicit_env(self) -> None:
+        with (
+            mock.patch.dict(
+                os.environ,
+                {"TWITTER_AUTH_TOKEN": "manual_tok", "TWITTER_CT0": "manual_ct0"},
+            ),
+            mock.patch.object(fetcher, "_extract_firefox_xdg_auth") as extract_mock,
+        ):
+            env = fetcher._build_twitter_env()
+
+        extract_mock.assert_not_called()
+        self.assertEqual(env["TWITTER_AUTH_TOKEN"], "manual_tok")
+        self.assertEqual(env["TWITTER_CT0"], "manual_ct0")
+
+    def test_fetch_tweet_replies_excludes_parent_and_duplicates(self) -> None:
+        cfg = fetcher.AppConfig(
+            project_root=Path("/tmp"),
+            data_dir=Path("/tmp/data"),
+            db_path=Path("/tmp/data/state.db"),
+            lock_path=Path("/tmp/data/x-voice.lock"),
+            twitter_bin=Path("/tmp/twitter"),
+            max_replies_per_tweet=3,
+        )
+        sample = [
+            fetcher.TweetItem("p1", "parent", "A", "a", "", ""),
+            fetcher.TweetItem("r1", "reply 1", "B", "b", "", ""),
+            fetcher.TweetItem("r1", "reply 1 dup", "B", "b", "", ""),
+            fetcher.TweetItem("r2", "reply 2", "C", "c", "", ""),
+        ]
+        with mock.patch.object(fetcher, "_run_twitter_json", return_value=sample):
+            replies = fetcher.fetch_tweet_replies(cfg, "p1")
+
+        self.assertEqual([r.id for r in replies], ["r1", "r2"])
+
+
+if __name__ == "__main__":
+    unittest.main()

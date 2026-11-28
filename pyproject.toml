@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "x-voice"
+version = "0.1.0"
+description = "Fetch Twitter/X For You timeline every 10 minutes and play tweets via TTS"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "twitter-cli>=0.8.5",
+    "edge-tts>=7.3.1",
+]
+
+[project.scripts]
+x-voice = "x_voice.runner:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

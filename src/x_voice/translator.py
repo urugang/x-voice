@@ -1,0 +1,147 @@
+"""Translation helpers to convert non-Chinese tweet text into Simplified Chinese."""
+
+from __future__ import annotations
+
+import json
+import logging
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Protocol
+
+from .config import AppConfig
+
+logger = logging.getLogger(__name__)
+
+
+class Translator(Protocol):
+    """Callable protocol for translating text into Chinese."""
+
+    def translate_to_zh(self, text: str, source_lang: str = "auto") -> str:
+        """Translate `text` to Simplified Chinese, or return fallback on failure."""
+
+
+def _translate_google(text: str, source_lang: str = "auto", timeout: float = 10.0) -> str:
+    sl = source_lang if source_lang in {"en", "ja", "ko", "fr", "de", "es"} else "auto"
+    query = urllib.parse.urlencode(
+        {
+            "client": "gtx",
+            "sl": sl,
+            "tl": "zh-CN",
+            "dt": "t",
+        }
+    )
+    url = f"https://translate.googleapis.com/translate_a/single?{query}"
+    data = urllib.parse.urlencode({"q": text}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"User-Agent": "Mozilla/5.0"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(payload, list) or not payload or not isinstance(payload[0], list):
+        raise ValueError("Unexpected response shape from Google Translate")
+
+    segments = [
+        str(chunk[0])
+        for chunk in payload[0]
+        if isinstance(chunk, list) and chunk and chunk[0]
+    ]
+    translated = "".join(segments).strip()
+    if not translated:
+        raise ValueError("Empty translation returned by Google Translate")
+    return translated
+
+
+def _translate_openai(
+    text: str,
+    base_url: str,
+    api_key: str,
+    model: str,
+    timeout: float = 20.0,
+) -> str:
+    endpoint = base_url.rstrip("/") + "/chat/completions"
+    body = json.dumps(
+        {
+            "model": model,
+            "temperature": 0.2,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a concise translator. Translate the user's social media post "
+                        "into natural Simplified Chinese suitable for voice narration. "
+                        "Output only the translated Chinese text without explanations."
+                    ),
+                },
+                {"role": "user", "content": text},
+            ],
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    if not isinstance(choices, list) or not choices:
+        raise ValueError("Empty choices from OpenAI-compatible endpoint")
+    message = choices[0].get("message") or {}
+    content = str(message.get("content") or "").strip()
+    if not content:
+        raise ValueError("Empty message content from OpenAI-compatible endpoint")
+    return content
+
+
+class DefaultTranslator:
+    """Translator supporting OpenAI-compatible LLMs and free Google Translate."""
+
+    def __init__(self, config: AppConfig) -> None:
+        self.config = config
+
+    def _effective_provider(self) -> str:
+        provider = self.config.translate_provider
+        if provider == "auto":
+            if self.config.llm_api_key:
+                return "openai"
+            return "google"
+        return provider
+
+    def translate_to_zh(self, text: str, source_lang: str = "auto") -> str:
+        """Translate text into Simplified Chinese, falling back to original text on error."""
+        stripped = text.strip()
+        if not stripped or not self.config.translate_enabled:
+            return text
+
+        provider = self._effective_provider()
+        if provider == "none":
+            return text
+
+        if provider == "openai" and self.config.llm_api_key:
+            try:
+                return _translate_openai(
+                    stripped,
+                    base_url=self.config.llm_base_url,
+                    api_key=self.config.llm_api_key,
+                    model=self.config.llm_model,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("OpenAI translation failed, falling back to Google Translate: %s", exc)
+
+        for attempt in range(2):
+            try:
+                return _translate_google(stripped, source_lang=source_lang)
+            except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+                if attempt == 0:
+                    continue
+                logger.warning("Google translation failed, keeping original text: %s", exc)
+        return text

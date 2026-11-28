@@ -1,0 +1,15 @@
+[Unit]
+Description=X-Voice Timeline Fetcher and TTS Player (For You)
+After=network-online.target pipewire-pulse.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__PROJECT_ROOT__
+ExecStart=__PROJECT_ROOT__/.venv/bin/x-voice
+Environment=PYTHONUNBUFFERED=1
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,151 @@
+"""TTS synthesis (edge-tts) and local audio playback."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Sequence
+
+import edge_tts
+
+from .config import AppConfig
+from .formatter import SpeechItem
+
+logger = logging.getLogger(__name__)
+
+
+class TTSPlaybackError(RuntimeError):
+    """Raised when audio player binaries are unavailable."""
+
+
+def build_audio_env() -> dict[str, str]:
+    """Ensure XDG_RUNTIME_DIR is present so PipeWire/PulseAudio works under systemd."""
+    env = os.environ.copy()
+    if not env.get("XDG_RUNTIME_DIR"):
+        uid = os.getuid()
+        candidate = f"/run/user/{uid}"
+        if Path(candidate).is_dir():
+            env["XDG_RUNTIME_DIR"] = candidate
+    return env
+
+
+def resolve_player_command(audio_path: Path) -> list[str]:
+    """Choose an installed CLI audio player for silent playback."""
+    if shutil.which("ffplay"):
+        return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "error", str(audio_path)]
+    if shutil.which("mpg123"):
+        return ["mpg123", "-q", str(audio_path)]
+    raise TTSPlaybackError("No supported audio player found (expected `ffplay` or `mpg123`).")
+
+
+async def _synthesize_once(text: str, voice: str, rate: str, out_path: Path) -> None:
+    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
+    await communicate.save(str(out_path))
+
+
+def synthesize_audio(
+    text: str,
+    voice: str,
+    rate: str,
+    out_path: Path,
+    retries: int = 1,
+) -> None:
+    """Synthesize speech to an MP3 file with retry on transient errors."""
+    last_exc: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            asyncio.run(_synthesize_once(text=text, voice=voice, rate=rate, out_path=out_path))
+            if out_path.is_file() and out_path.stat().st_size > 0:
+                return
+            raise RuntimeError("edge-tts produced an empty audio file")
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if attempt < retries:
+                logger.warning("TTS synthesis failed (attempt %d), retrying: %s", attempt + 1, exc)
+                time.sleep(2.0)
+    raise RuntimeError(f"TTS synthesis failed after {retries + 1} attempts: {last_exc}") from last_exc
+
+
+def play_audio(audio_path: Path) -> None:
+    """Play an audio file synchronously through the desktop audio sink."""
+    cmd = resolve_player_command(audio_path)
+    env = build_audio_env()
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(f"Audio player exited with {proc.returncode}: {detail}")
+
+
+def format_display_line(idx: int, total: int, item: SpeechItem) -> str:
+    """Format a concise status line showing the spoken Chinese text."""
+    tag = f"[译自{item.source_lang}] " if item.translated and item.source_lang else ""
+    handle = f"@{item.tweet.author_screen_name}" if item.tweet.author_screen_name else ""
+    if item.is_reply:
+        prefix = f"  ↳ [{idx}/{total}] {handle}".strip()
+        return f"  {prefix} {tag}{item.speech_text}"
+    prefix = f"[{idx}/{total}] {handle}".strip()
+    return f"{prefix} {tag}{item.speech_text}"
+
+
+def speak_batch(
+    items: Sequence[SpeechItem],
+    config: AppConfig,
+    dry_run: bool = False,
+) -> list[SpeechItem]:
+    """Synthesize and sequentially play a batch of SpeechItems.
+
+    Always prints the Chinese text to stdout alongside playback.
+    Returns the list of items successfully spoken (or previewed in dry_run).
+    """
+    if not items:
+        return []
+
+    if dry_run:
+        for idx, item in enumerate(items, start=1):
+            print(f"{format_display_line(idx, len(items), item)} ({item.voice})", flush=True)
+        return list(items)
+
+    # Validate player availability before making TTS network calls.
+    resolve_player_command(Path("/dev/null"))
+
+    spoken: list[SpeechItem] = []
+    with tempfile.TemporaryDirectory(prefix="x-voice-") as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for idx, item in enumerate(items, start=1):
+            out_path = tmp_root / f"tweet_{idx}.mp3"
+            print(format_display_line(idx, len(items), item), flush=True)
+            try:
+                logger.info(
+                    "Synthesizing [%d/%d] @%s (%s)",
+                    idx,
+                    len(items),
+                    item.tweet.author_screen_name,
+                    item.voice,
+                )
+                synthesize_audio(
+                    text=item.speech_text,
+                    voice=item.voice,
+                    rate=config.tts_rate,
+                    out_path=out_path,
+                )
+                play_audio(out_path)
+                spoken.append(item)
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "Failed to speak tweet %s (@%s): %s",
+                    item.tweet.id,
+                    item.tweet.author_screen_name,
+                    exc,
+                )
+            finally:
+                if out_path.exists():
+                    out_path.unlink(missing_ok=True)
+            if idx < len(items):
+                time.sleep(0.8)
+    return spoken
