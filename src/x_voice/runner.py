@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from .config import AppConfig
+from .config import AppConfig, normalize_proxy_url
 from .fetcher import (
     FetchError,
     TweetItem,
@@ -279,6 +279,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable automatic Chinese translation for non-Chinese tweets.",
     )
     parser.add_argument(
+        "--proxy",
+        type=str,
+        default=None,
+        help="Override HTTP/HTTPS proxy URL (default http://localhost:10809, use 'none' to disable).",
+    )
+    parser.add_argument(
         "--mark-seen",
         action="store_true",
         help="When combined with --dry-run, still record tweets as seen in SQLite.",
@@ -311,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
         config.translate_enabled = False
     if args.no_replies:
         config.include_replies = False
+    if args.proxy is not None:
+        config.proxy_url = normalize_proxy_url(args.proxy)
 
     if args.check_auth:
         ok, message = check_auth_status(config)

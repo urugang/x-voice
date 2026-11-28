@@ -21,7 +21,23 @@ class Translator(Protocol):
         """Translate `text` to Simplified Chinese, or return fallback on failure."""
 
 
-def _translate_google(text: str, source_lang: str = "auto", timeout: float = 10.0) -> str:
+def _open_json(
+    req: urllib.request.Request,
+    proxy_url: str = "",
+    timeout: float = 10.0,
+) -> object:
+    proxies = {"http": proxy_url, "https": proxy_url} if proxy_url else {}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+    with opener.open(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _translate_google(
+    text: str,
+    source_lang: str = "auto",
+    proxy_url: str = "",
+    timeout: float = 10.0,
+) -> str:
     sl = source_lang if source_lang in {"en", "ja", "ko", "fr", "de", "es"} else "auto"
     query = urllib.parse.urlencode(
         {
@@ -39,8 +55,7 @@ def _translate_google(text: str, source_lang: str = "auto", timeout: float = 10.
         headers={"User-Agent": "Mozilla/5.0"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    payload = _open_json(req, proxy_url=proxy_url, timeout=timeout)
     if not isinstance(payload, list) or not payload or not isinstance(payload[0], list):
         raise ValueError("Unexpected response shape from Google Translate")
 
@@ -60,6 +75,7 @@ def _translate_openai(
     base_url: str,
     api_key: str,
     model: str,
+    proxy_url: str = "",
     timeout: float = 20.0,
 ) -> str:
     endpoint = base_url.rstrip("/") + "/chat/completions"
@@ -89,8 +105,7 @@ def _translate_openai(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    payload = _open_json(req, proxy_url=proxy_url, timeout=timeout)
 
     choices = payload.get("choices") if isinstance(payload, dict) else None
     if not isinstance(choices, list) or not choices:
@@ -133,13 +148,18 @@ class DefaultTranslator:
                     base_url=self.config.llm_base_url,
                     api_key=self.config.llm_api_key,
                     model=self.config.llm_model,
+                    proxy_url=self.config.proxy_url,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("OpenAI translation failed, falling back to Google Translate: %s", exc)
 
         for attempt in range(2):
             try:
-                return _translate_google(stripped, source_lang=source_lang)
+                return _translate_google(
+                    stripped,
+                    source_lang=source_lang,
+                    proxy_url=self.config.proxy_url,
+                )
             except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
                 if attempt == 0:
                     continue

@@ -44,8 +44,19 @@ def resolve_player_command(audio_path: Path) -> list[str]:
     raise TTSPlaybackError("No supported audio player found (expected `ffplay` or `mpg123`).")
 
 
-async def _synthesize_once(text: str, voice: str, rate: str, out_path: Path) -> None:
-    communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
+async def _synthesize_once(
+    text: str,
+    voice: str,
+    rate: str,
+    out_path: Path,
+    proxy_url: str = "",
+) -> None:
+    communicate = edge_tts.Communicate(
+        text=text,
+        voice=voice,
+        rate=rate,
+        proxy=proxy_url or None,
+    )
     await communicate.save(str(out_path))
 
 
@@ -54,13 +65,22 @@ def synthesize_audio(
     voice: str,
     rate: str,
     out_path: Path,
+    proxy_url: str = "",
     retries: int = 1,
 ) -> None:
     """Synthesize speech to an MP3 file with retry on transient errors."""
     last_exc: Exception | None = None
     for attempt in range(retries + 1):
         try:
-            asyncio.run(_synthesize_once(text=text, voice=voice, rate=rate, out_path=out_path))
+            asyncio.run(
+                _synthesize_once(
+                    text=text,
+                    voice=voice,
+                    rate=rate,
+                    out_path=out_path,
+                    proxy_url=proxy_url,
+                )
+            )
             if out_path.is_file() and out_path.stat().st_size > 0:
                 return
             raise RuntimeError("edge-tts produced an empty audio file")
@@ -133,6 +153,7 @@ def speak_batch(
                     voice=item.voice,
                     rate=config.tts_rate,
                     out_path=out_path,
+                    proxy_url=config.proxy_url,
                 )
                 play_audio(out_path)
                 spoken.append(item)

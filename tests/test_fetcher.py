@@ -82,6 +82,44 @@ class FetcherTests(unittest.TestCase):
         self.assertEqual(env["TWITTER_AUTH_TOKEN"], "manual_tok")
         self.assertEqual(env["TWITTER_CT0"], "manual_ct0")
 
+    def test_build_twitter_env_applies_and_clears_proxy(self) -> None:
+        cfg_with_proxy = fetcher.AppConfig(
+            project_root=Path("/tmp"),
+            data_dir=Path("/tmp/data"),
+            db_path=Path("/tmp/data/state.db"),
+            lock_path=Path("/tmp/data/x-voice.lock"),
+            twitter_bin=Path("/tmp/twitter"),
+            proxy_url="http://localhost:10809",
+        )
+        with mock.patch.dict(
+            os.environ,
+            {"TWITTER_AUTH_TOKEN": "tok", "TWITTER_CT0": "ct0"},
+        ):
+            env = fetcher._build_twitter_env(cfg_with_proxy)
+            self.assertEqual(env["TWITTER_PROXY"], "http://localhost:10809")
+            self.assertEqual(env["HTTPS_PROXY"], "http://localhost:10809")
+
+            cfg_no_proxy = fetcher.AppConfig(
+                project_root=Path("/tmp"),
+                data_dir=Path("/tmp/data"),
+                db_path=Path("/tmp/data/state.db"),
+                lock_path=Path("/tmp/data/x-voice.lock"),
+                twitter_bin=Path("/tmp/twitter"),
+                proxy_url="",
+            )
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "TWITTER_AUTH_TOKEN": "tok",
+                    "TWITTER_CT0": "ct0",
+                    "HTTP_PROXY": "http://stale:9999",
+                    "TWITTER_PROXY": "http://stale:9999",
+                },
+            ):
+                env_direct = fetcher._build_twitter_env(cfg_no_proxy)
+                self.assertNotIn("HTTP_PROXY", env_direct)
+                self.assertNotIn("TWITTER_PROXY", env_direct)
+
     def test_fetch_tweet_replies_excludes_parent_and_duplicates(self) -> None:
         cfg = fetcher.AppConfig(
             project_root=Path("/tmp"),

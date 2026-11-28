@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from x_voice.config import AppConfig
-from x_voice.translator import DefaultTranslator, _translate_google
+from x_voice.translator import DefaultTranslator, _open_json, _translate_google
 
 
 def _make_config(**overrides) -> AppConfig:
@@ -41,9 +43,37 @@ class _FakeHTTPResp:
 class TranslatorTests(unittest.TestCase):
     def test_translate_google_joins_segments(self) -> None:
         fake_payload = [[["你好世界，", "Hello world, "], ["测试成功。", "test ok."]]]
-        with mock.patch("urllib.request.urlopen", return_value=_FakeHTTPResp(fake_payload)):
+        with mock.patch("x_voice.translator._open_json", return_value=fake_payload):
             result = _translate_google("Hello world, test ok.", source_lang="en")
         self.assertEqual(result, "你好世界，测试成功。")
+
+    def test_open_json_configures_proxy_handler(self) -> None:
+        import urllib.request
+
+        fake_opener = mock.MagicMock()
+        fake_opener.open.return_value = _FakeHTTPResp({"ok": True})
+        with (
+            mock.patch("urllib.request.ProxyHandler") as proxy_handler_cls,
+            mock.patch("urllib.request.build_opener", return_value=fake_opener),
+        ):
+            req = urllib.request.Request("https://example.com")
+            res = _open_json(req, proxy_url="http://localhost:10809")
+
+        self.assertEqual(res, {"ok": True})
+        proxy_handler_cls.assert_called_once_with(
+            {"http": "http://localhost:10809", "https": "http://localhost:10809"}
+        )
+
+    def test_config_default_proxy_and_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.dict(os.environ, {}, clear=True):
+                cfg = AppConfig.from_env(project_root=root)
+                self.assertEqual(cfg.proxy_url, "http://localhost:10809")
+
+            with mock.patch.dict(os.environ, {"X_VOICE_PROXY": "none"}, clear=True):
+                cfg_off = AppConfig.from_env(project_root=root)
+                self.assertEqual(cfg_off.proxy_url, "")
 
     def test_default_translator_prefers_openai_when_api_key_set(self) -> None:
         cfg = _make_config(translate_provider="auto", llm_api_key="sk-test")

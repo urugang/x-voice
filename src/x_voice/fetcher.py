@@ -80,9 +80,18 @@ def _extract_firefox_xdg_auth() -> dict[str, str]:
     return {}
 
 
-def _build_twitter_env() -> dict[str, str]:
-    """Build subprocess environment, falling back to XDG Firefox cookies when unset."""
+def _build_twitter_env(config: AppConfig | None = None) -> dict[str, str]:
+    """Build subprocess environment with XDG Firefox cookies and proxy settings."""
     env = os.environ.copy()
+    if config is not None:
+        proxy_keys = ("TWITTER_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
+        if config.proxy_url:
+            for key in proxy_keys:
+                env[key] = config.proxy_url
+        else:
+            for key in proxy_keys:
+                env.pop(key, None)
+
     if env.get("TWITTER_AUTH_TOKEN") and env.get("TWITTER_CT0"):
         return env
     env.update(_extract_firefox_xdg_auth())
@@ -175,7 +184,7 @@ def _run_twitter_json(config: AppConfig, subcommand_args: list[str]) -> list[Twe
     try:
         proc = subprocess.run(
             cmd,
-            env=_build_twitter_env(),
+            env=_build_twitter_env(config),
             capture_output=True,
             text=True,
             timeout=60,
@@ -243,7 +252,7 @@ def check_auth_status(config: AppConfig) -> tuple[bool, str]:
     try:
         proc = subprocess.run(
             [str(config.twitter_bin), "status"],
-            env=_build_twitter_env(),
+            env=_build_twitter_env(config),
             capture_output=True,
             text=True,
             timeout=30,
