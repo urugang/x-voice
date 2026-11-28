@@ -178,6 +178,164 @@ class RunnerTests(unittest.TestCase):
                 ],
             )
 
+    def test_streaming_order_and_incremental_persistence_on_interrupt(self) -> None:
+        from x_voice.fetcher import TweetItem
+        from x_voice.store import SeenStore
+
+        fixture = [
+            {"id": "m1", "text": "第一条推文", "author": {"name": "A", "screenName": "a"}, "lang": "zh"},
+            {"id": "m2", "text": "第二条推文", "author": {"name": "B", "screenName": "b"}, "lang": "zh"},
+        ]
+        replies_map = {
+            "m1": [TweetItem("r1", "第一条跟帖", "C", "c", "", "", lang="zh")],
+            "m2": [TweetItem("r2", "第二条跟帖", "D", "d", "", "", lang="zh")],
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            json_path = root / "feed.json"
+            json_path.write_text(json.dumps(fixture), encoding="utf-8")
+            cfg = AppConfig(
+                project_root=root,
+                data_dir=root / "data",
+                db_path=root / "data" / "state.db",
+                lock_path=root / "data" / "x-voice.lock",
+                twitter_bin=root / "twitter",
+                include_replies=True,
+                max_replies_per_tweet=2,
+                reply_fetch_delay_seconds=0.0,
+            )
+
+            events: list[str] = []
+
+            def recording_reply_fetcher(_cfg, tid, count=5):
+                events.append(f"fetch_replies:{tid}")
+                return replies_map[tid]
+
+            def recording_speaker(items, _cfg, dry_run=False):
+                for it in items:
+                    events.append(f"speak:{it.tweet.id}")
+                return list(items)
+
+            count = run_once(
+                cfg,
+                input_json=json_path,
+                speaker=recording_speaker,
+                reply_fetcher=recording_reply_fetcher,
+            )
+            self.assertEqual(count, 4)
+            # Each main tweet and its replies are prepared as a group, then spoken continuously.
+            self.assertEqual(
+                events,
+                [
+                    "fetch_replies:m1",
+                    "speak:m1",
+                    "speak:r1",
+                    "fetch_replies:m2",
+                    "speak:m2",
+                    "speak:r2",
+                ],
+            )
+
+            # Verify partial progress is persisted immediately if interrupted mid-run.
+            db2 = root / "data" / "state2.db"
+            cfg2 = AppConfig(
+                project_root=root,
+                data_dir=root / "data",
+                db_path=db2,
+                lock_path=root / "data" / "x-voice2.lock",
+                twitter_bin=root / "twitter",
+                include_replies=True,
+                max_replies_per_tweet=2,
+                reply_fetch_delay_seconds=0.0,
+            )
+
+            def interrupting_speaker(items, _cfg, dry_run=False):
+                if items[0].tweet.id == "r1":
+                    raise KeyboardInterrupt()
+                return list(items)
+
+            with self.assertRaises(KeyboardInterrupt):
+                run_once(
+                    cfg2,
+                    input_json=json_path,
+                    speaker=interrupting_speaker,
+                    reply_fetcher=lambda _c, tid, count=5: replies_map[tid],
+                )
+
+            seen_after_interrupt = SeenStore(db2).get_seen_ids(["m1", "r1", "m2", "r2"])
+            self.assertEqual(seen_after_interrupt, {"m1"})
+
+    def test_pipelined_presynthesis_plays_group_continuously(self) -> None:
+        from unittest import mock
+
+        from x_voice.fetcher import TweetItem
+        from x_voice.store import SeenStore
+
+        fixture = [
+            {"id": "m1", "text": "第一条推文", "author": {"name": "A", "screenName": "a"}, "lang": "zh"},
+        ]
+        replies_map = {
+            "m1": [
+                TweetItem("r1", "跟帖一", "B", "b", "", "", lang="zh"),
+                TweetItem("r2", "跟帖二", "C", "c", "", "", lang="zh"),
+            ]
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            json_path = root / "feed.json"
+            json_path.write_text(json.dumps(fixture), encoding="utf-8")
+            cfg = AppConfig(
+                project_root=root,
+                data_dir=root / "data",
+                db_path=root / "data" / "state.db",
+                lock_path=root / "data" / "x-voice.lock",
+                twitter_bin=root / "twitter",
+                include_replies=True,
+                max_replies_per_tweet=2,
+                reply_fetch_delay_seconds=0.0,
+            )
+
+            timeline_events: list[str] = []
+
+            def fake_synth(text, voice, rate, out_path, proxy_url=""):
+                timeline_events.append(f"synth:{text}")
+                out_path.write_bytes(b"mp3")
+
+            def fake_play(audio_path):
+                timeline_events.append(f"play:{audio_path.exists()}")
+
+            with (
+                mock.patch("x_voice.runner.resolve_player_command", return_value=["ffplay"]),
+                mock.patch("x_voice.tts.resolve_player_command", return_value=["ffplay"]),
+                mock.patch("x_voice.tts.synthesize_audio", side_effect=fake_synth),
+                mock.patch("x_voice.tts.play_audio", side_effect=fake_play),
+            ):
+                count = run_once(
+                    cfg,
+                    input_json=json_path,
+                    reply_fetcher=lambda _c, tid, count=5: replies_map[tid],
+                )
+
+            self.assertEqual(count, 3)
+            # All 3 items in group m1 are synthesized BEFORE playback starts for gapless output.
+            self.assertEqual(
+                timeline_events,
+                [
+                    "synth:A 说：第一条推文",
+                    "synth:第 1 条跟帖，B 说：跟帖一",
+                    "synth:第 2 条跟帖，C 说：跟帖二",
+                    "play:True",
+                    "play:True",
+                    "play:True",
+                ],
+            )
+            self.assertEqual(
+                SeenStore(cfg.db_path).get_seen_ids(["m1", "r1", "r2"]),
+                {"m1", "r1", "r2"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
