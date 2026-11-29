@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +32,15 @@ def normalize_proxy_url(value: str | None) -> str:
     if raw.lower() in {"", "none", "direct", "off", "false", "0"}:
         return ""
     return raw
+
+
+def _is_local_proxy_listening(host: str = "127.0.0.1", port: int = 10809) -> bool:
+    """Return True if the default local HTTP proxy port accepts connections."""
+    try:
+        with socket.create_connection((host, port), timeout=0.2):
+            return True
+    except OSError:
+        return False
 
 
 def _parse_csv(value: str | None) -> tuple[str, ...]:
@@ -166,7 +176,7 @@ class AppConfig:
             proxy_url = (
                 normalize_proxy_url(env_proxy)
                 if env_proxy is not None
-                else "http://localhost:10809"
+                else ("http://localhost:10809" if _is_local_proxy_listening() else "")
             )
 
         return cls(

@@ -164,7 +164,7 @@ uv run x-voice --daemon
 | `X_VOICE_LLM_BASE_URL` | `https://api.openai.com/v1` | 注释 | OpenAI 兼容接口 Base URL（如 DeepSeek / Ollama） |
 | `X_VOICE_LLM_API_KEY` | 空 | 注释 | OpenAI 兼容接口密钥（也读取 `OPENAI_API_KEY`） |
 | `X_VOICE_LLM_MODEL` | `gpt-4o-mini` | 注释 | OpenAI 兼容模型名称 |
-| `X_VOICE_PROXY` | `http://localhost:10809` | `http://localhost:10809` | HTTP/HTTPS 代理地址；设 `none` 或留空则直连 |
+| `X_VOICE_PROXY` | 自动探测 `http://localhost:10809`（未监听则直连） | `http://localhost:10809` | HTTP/HTTPS 代理地址；未配置且本地 `10809` 未监听时自动直连，设 `none` 或留空可强制直连 |
 | `X_VOICE_INTERVAL_SECONDS` | `600` | `600` | `--daemon` 模式的轮询间隔（秒） |
 | `X_VOICE_JITTER_SECONDS` | `15` | `15` | `--daemon` 模式的随机抖动上限（秒） |
 | `X_VOICE_DATA_DIR` | `./data` | 未设置 | SQLite 状态库与锁文件目录 |

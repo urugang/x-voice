@@ -77,9 +77,19 @@ class TranslatorTests(unittest.TestCase):
     def test_config_default_proxy_and_override(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            with mock.patch.dict(os.environ, {}, clear=True):
+            with (
+                mock.patch.dict(os.environ, {}, clear=True),
+                mock.patch("x_voice.config._is_local_proxy_listening", return_value=True),
+            ):
                 cfg = AppConfig.from_env(project_root=root)
                 self.assertEqual(cfg.proxy_url, "http://localhost:10809")
+
+            with (
+                mock.patch.dict(os.environ, {}, clear=True),
+                mock.patch("x_voice.config._is_local_proxy_listening", return_value=False),
+            ):
+                cfg_no_port = AppConfig.from_env(project_root=root)
+                self.assertEqual(cfg_no_port.proxy_url, "")
 
             with mock.patch.dict(os.environ, {"X_VOICE_PROXY": "none"}, clear=True):
                 cfg_off = AppConfig.from_env(project_root=root)
