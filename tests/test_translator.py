@@ -81,19 +81,19 @@ class TranslatorTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {}, clear=True),
                 mock.patch("x_voice.config._is_local_proxy_listening", return_value=True),
             ):
-                cfg = AppConfig.from_env(project_root=root)
+                cfg = AppConfig.load(project_root=root)
                 self.assertEqual(cfg.proxy_url, "http://localhost:10809")
 
             with (
                 mock.patch.dict(os.environ, {}, clear=True),
                 mock.patch("x_voice.config._is_local_proxy_listening", return_value=False),
             ):
-                cfg_no_port = AppConfig.from_env(project_root=root)
+                cfg_no_port = AppConfig.load(project_root=root)
                 self.assertEqual(cfg_no_port.proxy_url, "")
 
-            with mock.patch.dict(os.environ, {"X_VOICE_PROXY": "none"}, clear=True):
-                cfg_off = AppConfig.from_env(project_root=root)
-                self.assertEqual(cfg_off.proxy_url, "")
+            (root / "x-voice.toml").write_text('[network]\nproxy = ""\n')
+            cfg_off = AppConfig.load(project_root=root)
+            self.assertEqual(cfg_off.proxy_url, "")
 
     def test_default_translator_prefers_openai_when_api_key_set(self) -> None:
         cfg = _make_config(translate_provider="auto", llm_api_key="sk-test")

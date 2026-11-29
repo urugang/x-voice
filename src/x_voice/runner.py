@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from .config import AppConfig, normalize_proxy_url
+from .config import AppConfig, ConfigError, normalize_proxy_url
 from .fetcher import (
     FetchError,
     TweetItem,
@@ -407,9 +407,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="Fetch X/Twitter For You timeline and read new tweets aloud.",
     )
     parser.add_argument(
+        "--config",
+        type=Path,
+        help="Path to TOML configuration (default: x-voice.toml or XDG config).",
+    )
+    parser.add_argument(
         "--daemon",
         action="store_true",
-        help="Run continuously every X_VOICE_INTERVAL_SECONDS (default 600s).",
+        help="Run continuously at schedule.interval_seconds (default 600s).",
     )
     parser.add_argument(
         "--feed-type",
@@ -460,7 +465,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--proxy",
         type=str,
         default=None,
-        help="Override HTTP/HTTPS proxy URL (default http://localhost:10809, use 'none' to disable).",
+        help="Override network.proxy from config (use 'none' to disable).",
     )
     parser.add_argument(
         "--mark-seen",
@@ -490,7 +495,11 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    config = AppConfig.from_env()
+    try:
+        config = AppConfig.load(args.config)
+    except ConfigError as exc:
+        logger.error("%s", exc)
+        return 1
     if args.no_translate:
         config.translate_enabled = False
     if args.no_replies:

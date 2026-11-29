@@ -6,6 +6,7 @@ __pycache__/
 .pytest_cache/
 data/
 .env
+x-voice.toml
 *.mp3
 *.wav
 *.log

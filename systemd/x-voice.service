@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=__PROJECT_ROOT__
-ExecStart=__PROJECT_ROOT__/.venv/bin/x-voice
+ExecStart="__PROJECT_ROOT__/.venv/bin/x-voice" --config "__CONFIG_FILE__"
 Environment=PYTHONUNBUFFERED=1
 StandardOutput=journal
 StandardError=journal

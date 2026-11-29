@@ -89,6 +89,9 @@ def _build_twitter_env(config: AppConfig | None = None) -> dict[str, str]:
     """Build subprocess environment with XDG Firefox cookies and proxy settings."""
     env = os.environ.copy()
     if config is not None:
+        if config.auth_token and config.ct0:
+            env["TWITTER_AUTH_TOKEN"] = config.auth_token
+            env["TWITTER_CT0"] = config.ct0
         proxy_keys = ("TWITTER_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
         if config.proxy_url:
             for key in proxy_keys:
@@ -193,10 +196,10 @@ def _run_twitter_json(config: AppConfig, subcommand_args: list[str]) -> list[Twe
     if not config.twitter_bin.exists():
         raise FetchError(
             f"twitter-cli binary not found at {config.twitter_bin}. "
-            "Run `.venv/bin/pip install twitter-cli` or set X_VOICE_TWITTER_BIN."
+            "Run `uv sync` or set twitter.binary in the TOML config."
         )
 
-    if os.environ.get("X_VOICE_TWITTER_BIN"):
+    if config.custom_twitter_bin:
         # Keep custom executables supported; their JSON must preserve ad markers.
         cmd = [str(config.twitter_bin), *subcommand_args]
     else:
@@ -216,7 +219,9 @@ def _run_twitter_json(config: AppConfig, subcommand_args: list[str]) -> list[Twe
         raise FetchError(f"Failed to execute twitter-cli: {exc}") from exc
 
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
+        detail = "\n".join(
+            output.strip() for output in (proc.stderr, proc.stdout) if output and output.strip()
+        )
         raise FetchError(
             f"twitter-cli exited with code {proc.returncode}: {detail or 'unknown error'}"
         )

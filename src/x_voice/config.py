@@ -2,28 +2,22 @@
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 import socket
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-
-def _parse_bool(value: str, default: bool) -> bool:
-    lowered = value.strip().lower()
-    if lowered in {"1", "true", "yes", "on"}:
-        return True
-    if lowered in {"0", "false", "no", "off"}:
-        return False
-    return default
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    import tomli as tomllib
 
 
-def _parse_int(value: str, default: int) -> int:
-    try:
-        return int(value.strip())
-    except (TypeError, ValueError):
-        return default
+class ConfigError(ValueError):
+    """Invalid or unreadable deployment configuration."""
 
 
 def normalize_proxy_url(value: str | None) -> str:
@@ -43,42 +37,14 @@ def _is_local_proxy_listening(host: str = "127.0.0.1", port: int = 10809) -> boo
         return False
 
 
-def _parse_csv(value: str | None) -> tuple[str, ...]:
-    if not value:
-        return ()
-    items: list[str] = []
-    seen: set[str] = set()
-    for part in value.split(","):
-        cleaned = part.strip()
-        if cleaned and cleaned not in seen:
-            seen.add(cleaned)
-            items.append(cleaned)
-    return tuple(items)
-
-
-def load_dotenv(env_path: Path) -> None:
-    """Load KEY=VALUE pairs from a .env file into os.environ if unset."""
-    if not env_path.is_file():
-        return
-    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
-
-
-def _candidate_env_files(root: Path, include_user_locations: bool) -> list[Path]:
-    """Return .env paths in descending priority order (first match wins)."""
+def _candidate_config_files(root: Path, include_user_locations: bool) -> list[Path]:
+    """Return config paths in priority order; only the first existing file is loaded."""
     paths: list[Path] = []
     if include_user_locations:
-        paths.append((Path.cwd() / ".env").resolve())
+        paths.append((Path.cwd() / "x-voice.toml").resolve())
         xdg_config = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))).resolve()
-        paths.append(xdg_config / "x-voice" / ".env")
-    paths.append((root / ".env").resolve())
+        paths.append(xdg_config / "x-voice" / "config.toml")
+    paths.append((root / "x-voice.toml").resolve())
 
     unique: list[Path] = []
     seen: set[Path] = set()
@@ -95,6 +61,42 @@ def _default_data_dir(root: Path, explicit_root: bool) -> Path:
         return (root / "data").resolve()
     xdg_data = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))).resolve()
     return xdg_data / "x-voice"
+
+
+_SECTIONS = {
+    "twitter": {"auth_token": "auth_token", "ct0": "ct0", "binary": "twitter_bin"},
+    "timeline": {
+        "feed_type": "feed_type", "fetch_count": "fetch_count",
+        "max_speak": "max_speak_per_run", "max_chars": "max_chars_per_tweet",
+        "skip_retweets": "skip_retweets", "include_replies": "include_replies",
+        "max_replies": "max_replies_per_tweet", "reply_fetch_delay_seconds": "reply_fetch_delay_seconds",
+    },
+    "tts": {"voice_zh": "voice_zh", "voice_en": "voice_en", "voice_ja": "voice_ja", "rate": "tts_rate"},
+    "translation": {
+        "enabled": "translate_enabled", "provider": "translate_provider",
+        "base_url": "llm_base_url", "api_key": "llm_api_key", "model": "llm_model",
+        "mymemory_emails": "mymemory_emails",
+    },
+    "network": {"proxy": "proxy_url"},
+    "schedule": {"interval_seconds": "interval_seconds", "jitter_seconds": "jitter_seconds"},
+    "storage": {"data_dir": "data_dir"},
+}
+
+_MINIMUMS = {
+    "fetch_count": 1, "max_speak_per_run": 1, "max_chars_per_tweet": 50,
+    "max_replies_per_tweet": 0, "reply_fetch_delay_seconds": 0,
+    "interval_seconds": 30, "jitter_seconds": 0,
+}
+
+
+def _valid_type(value: object, default: object) -> bool:
+    if isinstance(default, Path):
+        return isinstance(value, str)
+    if isinstance(default, tuple):
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    if isinstance(default, float):
+        return type(value) in (int, float) and math.isfinite(value)
+    return type(value) is type(default)
 
 
 @dataclass
@@ -121,23 +123,21 @@ class AppConfig:
     translate_enabled: bool = True
     translate_provider: str = "auto"
     llm_base_url: str = "https://api.openai.com/v1"
-    llm_api_key: str = ""
+    llm_api_key: str = field(default="", repr=False)
     llm_model: str = "gpt-4o-mini"
     mymemory_emails: tuple[str, ...] = ()
     proxy_url: str = "http://localhost:10809"
     interval_seconds: int = 600
     jitter_seconds: int = 15
+    auth_token: str = field(default="", repr=False)
+    ct0: str = field(default="", repr=False)
+    custom_twitter_bin: bool = False
 
     @classmethod
-    def from_env(cls, project_root: Path | None = None) -> "AppConfig":
-        """Build configuration from .env files and environment variables."""
+    def load(cls, config_path: Path | None = None, project_root: Path | None = None) -> "AppConfig":
+        """Load a TOML file without mutating the process environment."""
         explicit_root = project_root is not None
         root = (project_root or Path(__file__).resolve().parents[2]).resolve()
-        for env_file in _candidate_env_files(root, include_user_locations=not explicit_root):
-            load_dotenv(env_file)
-
-        default_data = _default_data_dir(root, explicit_root=explicit_root)
-        data_dir = Path(os.environ.get("X_VOICE_DATA_DIR", str(default_data))).resolve()
         sibling_twitter = Path(sys.executable).resolve().parent / "twitter"
         venv_twitter = root / ".venv" / "bin" / "twitter"
         which_twitter = shutil.which("twitter")
@@ -146,90 +146,57 @@ class AppConfig:
             if sibling_twitter.exists()
             else (venv_twitter if venv_twitter.exists() else Path(which_twitter or venv_twitter))
         )
-        twitter_bin = Path(
-            os.environ.get("X_VOICE_TWITTER_BIN", str(twitter_bin_default))
-        )
-
-        feed_type = os.environ.get("X_VOICE_FEED_TYPE", "for-you").strip()
-        if feed_type not in {"for-you", "following"}:
-            feed_type = "for-you"
-
-        translate_provider = os.environ.get("X_VOICE_TRANSLATE_PROVIDER", "auto").strip().lower()
-        if translate_provider not in {"auto", "google", "mymemory", "openai", "none"}:
-            translate_provider = "auto"
-
-        mymemory_emails = _parse_csv(
-            os.environ.get("X_VOICE_MYMEMORY_EMAILS")
-            or os.environ.get("X_VOICE_MYMEMORY_EMAIL")
-        )
-
-        if "X_VOICE_PROXY" in os.environ:
-            proxy_url = normalize_proxy_url(os.environ.get("X_VOICE_PROXY"))
-        else:
-            env_proxy = (
-                os.environ.get("TWITTER_PROXY")
-                or os.environ.get("HTTPS_PROXY")
-                or os.environ.get("https_proxy")
-                or os.environ.get("HTTP_PROXY")
-                or os.environ.get("http_proxy")
-            )
-            proxy_url = (
-                normalize_proxy_url(env_proxy)
-                if env_proxy is not None
-                else ("http://localhost:10809" if _is_local_proxy_listening() else "")
-            )
-
-        return cls(
+        data_dir = _default_data_dir(root, explicit_root=explicit_root)
+        config = cls(
             project_root=root,
             data_dir=data_dir,
             db_path=data_dir / "state.db",
             lock_path=data_dir / "x-voice.lock",
-            twitter_bin=twitter_bin,
-            feed_type=feed_type,
-            fetch_count=max(1, _parse_int(os.environ.get("X_VOICE_FETCH_COUNT", ""), 20)),
-            max_speak_per_run=max(
-                1, _parse_int(os.environ.get("X_VOICE_MAX_SPEAK", ""), 8)
-            ),
-            max_chars_per_tweet=max(
-                50, _parse_int(os.environ.get("X_VOICE_MAX_CHARS", ""), 500)
-            ),
-            skip_retweets=_parse_bool(
-                os.environ.get("X_VOICE_SKIP_RETWEETS", ""), False
-            ),
-            include_replies=_parse_bool(
-                os.environ.get("X_VOICE_INCLUDE_REPLIES", ""), True
-            ),
-            max_replies_per_tweet=max(
-                0, _parse_int(os.environ.get("X_VOICE_MAX_REPLIES", ""), 5)
-            ),
-            voice_zh=os.environ.get("X_VOICE_VOICE_ZH", "zh-CN-XiaoxiaoNeural").strip()
-            or "zh-CN-XiaoxiaoNeural",
-            voice_en=os.environ.get("X_VOICE_VOICE_EN", "en-US-AriaNeural").strip()
-            or "en-US-AriaNeural",
-            voice_ja=os.environ.get("X_VOICE_VOICE_JA", "ja-JP-NanamiNeural").strip()
-            or "ja-JP-NanamiNeural",
-            tts_rate=os.environ.get("X_VOICE_RATE", "+10%").strip() or "+10%",
-            translate_enabled=_parse_bool(
-                os.environ.get("X_VOICE_TRANSLATE", ""), True
-            ),
-            translate_provider=translate_provider,
-            llm_base_url=os.environ.get(
-                "X_VOICE_LLM_BASE_URL", "https://api.openai.com/v1"
-            ).strip()
-            or "https://api.openai.com/v1",
-            llm_api_key=(
-                os.environ.get("X_VOICE_LLM_API_KEY")
-                or os.environ.get("OPENAI_API_KEY")
-                or ""
-            ).strip(),
-            llm_model=os.environ.get("X_VOICE_LLM_MODEL", "gpt-4o-mini").strip()
-            or "gpt-4o-mini",
-            mymemory_emails=mymemory_emails,
-            proxy_url=proxy_url,
-            interval_seconds=max(
-                30, _parse_int(os.environ.get("X_VOICE_INTERVAL_SECONDS", ""), 600)
-            ),
-            jitter_seconds=max(
-                0, _parse_int(os.environ.get("X_VOICE_JITTER_SECONDS", ""), 15)
-            ),
+            twitter_bin=twitter_bin_default,
         )
+        path = config_path.expanduser().resolve() if config_path is not None else next(
+            (p for p in _candidate_config_files(root, not explicit_root) if p.exists()), None
+        )
+        document = {}
+        if path is not None:
+            try:
+                with path.open("rb") as handle:
+                    document = tomllib.load(handle)
+            except (OSError, ValueError) as exc:
+                raise ConfigError(f"Cannot load config {path}: {exc}") from exc
+            for section, values in document.items():
+                if section not in _SECTIONS or not isinstance(values, dict):
+                    raise ConfigError(f"Invalid config section: {section}")
+                for key, value in values.items():
+                    name = _SECTIONS[section].get(key)
+                    if name is None:
+                        raise ConfigError(f"Unknown config option: {section}.{key}")
+                    default = getattr(config, name)
+                    if not _valid_type(value, default):
+                        raise ConfigError(f"Invalid type for {section}.{key}")
+                    if name in _MINIMUMS and value < _MINIMUMS[name]:
+                        raise ConfigError(f"{section}.{key} must be >= {_MINIMUMS[name]}")
+                    if isinstance(default, Path):
+                        if not value.strip():
+                            raise ConfigError(f"{section}.{key} must not be empty")
+                        value = Path(value).expanduser()
+                        value = (path.parent / value).resolve()
+                    elif isinstance(default, tuple):
+                        value = tuple(dict.fromkeys(v.strip() for v in value if v.strip()))
+                    elif isinstance(value, str):
+                        value = value.strip()
+                    setattr(config, name, value)
+            config.custom_twitter_bin = "binary" in document.get("twitter", {})
+        if config.feed_type not in {"for-you", "following"}:
+            raise ConfigError("timeline.feed_type must be for-you or following")
+        if config.translate_provider not in {"auto", "google", "mymemory", "openai", "none"}:
+            raise ConfigError("Invalid translation.provider")
+        if bool(config.auth_token) != bool(config.ct0):
+            raise ConfigError("twitter.auth_token and twitter.ct0 must be configured together")
+        if path is None or "proxy" not in document.get("network", {}):
+            config.proxy_url = "http://localhost:10809" if _is_local_proxy_listening() else ""
+        else:
+            config.proxy_url = normalize_proxy_url(config.proxy_url)
+        config.db_path = config.data_dir / "state.db"
+        config.lock_path = config.data_dir / "x-voice.lock"
+        return config

@@ -37,6 +37,26 @@ def _make_cookie(domain: str, name: str, value: str) -> http.cookiejar.Cookie:
 
 
 class FetcherTests(unittest.TestCase):
+    def test_fetch_failure_preserves_error_alongside_warnings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root / "twitter"
+            binary.touch()
+            config = fetcher.AppConfig(root, root, root / "state.db", root / "lock", binary)
+            proc = subprocess.CompletedProcess(
+                [], 1,
+                json.dumps({"ok": False, "error": {"message": "Request timed out"}}),
+                "WARNING: Failed to init ClientTransaction\n",
+            )
+            with (
+                mock.patch.object(fetcher, "_build_twitter_env", return_value={}),
+                mock.patch.object(fetcher.subprocess, "run", return_value=proc),
+                self.assertRaises(fetcher.FetchError) as caught,
+            ):
+                fetcher.fetch_timeline(config)
+            self.assertIn("Failed to init ClientTransaction", str(caught.exception))
+            self.assertIn("Request timed out", str(caught.exception))
+
     def test_parse_tweets_json_preserves_promotion_flags(self) -> None:
         tweets = fetcher.parse_tweets_json(json.dumps([
             {"id": "ad1", "text": "Buy now", "isPromoted": True},
@@ -52,9 +72,9 @@ class FetcherTests(unittest.TestCase):
             binary.touch()
             config = fetcher.AppConfig(root, root, root / "state.db", root / "lock", binary)
             for custom in (False, True):
+                config.custom_twitter_bin = custom
                 with (
                     self.subTest(custom=custom),
-                    mock.patch.dict(os.environ, {"X_VOICE_TWITTER_BIN": str(binary)} if custom else {}, clear=True),
                     mock.patch.object(fetcher, "_build_twitter_env", return_value={}),
                     mock.patch.object(fetcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "[]", "")) as run,
                 ):
@@ -64,6 +84,20 @@ class FetcherTests(unittest.TestCase):
                         self.assertEqual(cmd[:2], [str(binary), "feed"])
                     else:
                         self.assertEqual(cmd[:4], [sys.executable, "-m", "x_voice.twitter_cli", "feed"])
+
+    def test_config_credentials_are_forwarded_only_to_child(self) -> None:
+        root = Path("/tmp")
+        config = fetcher.AppConfig(root, root, root / "state.db", root / "lock", root / "twitter",
+                                   auth_token="config-token", ct0="config-csrf")
+        with (
+            mock.patch.dict(os.environ, {"TWITTER_AUTH_TOKEN": "stale", "TWITTER_CT0": "stale"}, clear=True),
+            mock.patch.object(fetcher, "_extract_firefox_xdg_auth") as extract,
+        ):
+            env = fetcher._build_twitter_env(config)
+            self.assertEqual(env["TWITTER_AUTH_TOKEN"], "config-token")
+            self.assertEqual(env["TWITTER_CT0"], "config-csrf")
+            self.assertEqual(os.environ["TWITTER_AUTH_TOKEN"], "stale")
+            extract.assert_not_called()
 
     def test_candidate_firefox_cookie_files_finds_xdg_profile(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

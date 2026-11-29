@@ -1,0 +1,48 @@
+# 复制为 x-voice.toml，或 ~/.config/x-voice/config.toml。
+# 所有选项均可省略，缺省时使用程序默认值。
+
+[twitter]
+# 手动配置时，必须填写同一次 X 登录会话中的两个 Cookie。
+# 留空时自动读取环境中的 Cookie 或本机浏览器登录态。
+auth_token = ""
+ct0 = ""
+# 可选：自定义 twitter 可执行文件（需在 JSON 中保留广告标记）。
+# binary = "/path/to/twitter"
+
+[timeline]
+feed_type = "for-you"             # for-you / following
+fetch_count = 20
+max_speak = 8
+max_chars = 500                   # 最小 50
+skip_retweets = false
+include_replies = true
+max_replies = 5                   # 0 表示不播跟帖
+reply_fetch_delay_seconds = 0.8
+
+[tts]
+voice_zh = "zh-CN-XiaoxiaoNeural"
+voice_en = "en-US-AriaNeural"
+voice_ja = "ja-JP-NanamiNeural"
+rate = "+10%"
+
+[translation]
+enabled = true
+provider = "auto"                # auto / google / mymemory / openai / none
+base_url = "https://api.openai.com/v1"
+api_key = ""
+model = "gpt-4o-mini"
+mymemory_emails = []              # 如 ["mail1@example.com", "mail2@example.com"]
+
+[network]
+# 不设置 proxy 时自动探测本机 10809，未监听则直连。
+# proxy = "http://127.0.0.1:10808"
+# proxy = ""                     # 强制直连
+
+[schedule]
+interval_seconds = 600           # --daemon 轮询间隔，最小 30 秒
+jitter_seconds = 15
+
+[storage]
+# 相对路径以配置文件所在目录为基准，支持 ~。
+# 默认：仓库运行使用 ./data，全局安装使用 ~/.local/share/x-voice。
+# data_dir = "data"
