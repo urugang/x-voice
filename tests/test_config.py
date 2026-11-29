@@ -81,6 +81,25 @@ class ConfigTests(unittest.TestCase):
             resolved_repo = config_mod._default_data_dir(site_pkg_root, explicit_root=False)
             self.assertEqual(resolved_repo, (site_pkg_root / "data").resolve())
 
+    def test_mymemory_emails_csv_parsing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.dict(
+                os.environ,
+                {"X_VOICE_MYMEMORY_EMAILS": " a@example.com, b@example.com , a@example.com "},
+                clear=True,
+            ):
+                cfg = config_mod.AppConfig.from_env(project_root=root)
+            self.assertEqual(cfg.mymemory_emails, ("a@example.com", "b@example.com"))
+
+            with mock.patch.dict(
+                os.environ,
+                {"X_VOICE_MYMEMORY_EMAIL": "single@example.com"},
+                clear=True,
+            ):
+                cfg_single = config_mod.AppConfig.from_env(project_root=root)
+            self.assertEqual(cfg_single.mymemory_emails, ("single@example.com",))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,19 @@ def normalize_proxy_url(value: str | None) -> str:
     return raw
 
 
+def _parse_csv(value: str | None) -> tuple[str, ...]:
+    if not value:
+        return ()
+    items: list[str] = []
+    seen: set[str] = set()
+    for part in value.split(","):
+        cleaned = part.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            items.append(cleaned)
+    return tuple(items)
+
+
 def load_dotenv(env_path: Path) -> None:
     """Load KEY=VALUE pairs from a .env file into os.environ if unset."""
     if not env_path.is_file():
@@ -100,6 +113,7 @@ class AppConfig:
     llm_base_url: str = "https://api.openai.com/v1"
     llm_api_key: str = ""
     llm_model: str = "gpt-4o-mini"
+    mymemory_emails: tuple[str, ...] = ()
     proxy_url: str = "http://localhost:10809"
     interval_seconds: int = 600
     jitter_seconds: int = 15
@@ -131,8 +145,13 @@ class AppConfig:
             feed_type = "for-you"
 
         translate_provider = os.environ.get("X_VOICE_TRANSLATE_PROVIDER", "auto").strip().lower()
-        if translate_provider not in {"auto", "google", "openai", "none"}:
+        if translate_provider not in {"auto", "google", "mymemory", "openai", "none"}:
             translate_provider = "auto"
+
+        mymemory_emails = _parse_csv(
+            os.environ.get("X_VOICE_MYMEMORY_EMAILS")
+            or os.environ.get("X_VOICE_MYMEMORY_EMAIL")
+        )
 
         if "X_VOICE_PROXY" in os.environ:
             proxy_url = normalize_proxy_url(os.environ.get("X_VOICE_PROXY"))
@@ -195,6 +214,7 @@ class AppConfig:
             ).strip(),
             llm_model=os.environ.get("X_VOICE_LLM_MODEL", "gpt-4o-mini").strip()
             or "gpt-4o-mini",
+            mymemory_emails=mymemory_emails,
             proxy_url=proxy_url,
             interval_seconds=max(
                 30, _parse_int(os.environ.get("X_VOICE_INTERVAL_SECONDS", ""), 600)

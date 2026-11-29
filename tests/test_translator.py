@@ -13,7 +13,14 @@ from pathlib import Path
 from unittest import mock
 
 from x_voice.config import AppConfig
-from x_voice.translator import DefaultTranslator, _google_retry_after, _open_json, _translate_google
+from x_voice.translator import (
+    DefaultTranslator,
+    _google_retry_after,
+    _open_json,
+    _split_chunks,
+    _translate_google,
+    _translate_mymemory,
+)
 
 
 def _make_config(**overrides) -> AppConfig:
@@ -162,6 +169,88 @@ class TranslatorTests(unittest.TestCase):
             self.assertEqual(translator.translate_to_zh("Hello"), "中文结果")
         openai.assert_called_once()
         google.assert_not_called()
+
+    def test_auto_mode_falls_back_to_mymemory_on_google_429(self) -> None:
+        translator = DefaultTranslator(_make_config(translate_provider="auto"))
+        error = urllib.error.HTTPError("https://example.com", 429, "Too Many Requests", None, None)
+        self.addCleanup(error.close)
+        with (
+            mock.patch("x_voice.translator._translate_google", side_effect=error) as google,
+            mock.patch("x_voice.translator._translate_mymemory", return_value="备用翻译成功") as mm,
+            mock.patch("x_voice.translator.time.monotonic", return_value=100.0),
+            mock.patch("x_voice.translator.time.sleep"),
+        ):
+            self.assertEqual(translator.translate_to_zh("First post", source_lang="en"), "备用翻译成功")
+            self.assertEqual(translator.translate_to_zh("Second post", source_lang="en"), "备用翻译成功")
+        google.assert_called_once()
+        self.assertEqual(mm.call_count, 2)
+
+    def test_mymemory_chunks_long_text_and_unescapes(self) -> None:
+        long_text = ("This is a long English sentence. " * 20).strip()
+        chunks = _split_chunks(long_text, limit=120)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(c) <= 120 for c in chunks))
+
+        fake_resp = {"responseStatus": 200, "responseData": {"translatedText": "分段翻译 &amp; 测试"}}
+        with mock.patch("x_voice.translator._open_json", return_value=fake_resp):
+            out = _translate_mymemory(long_text, source_lang="en")
+        self.assertIn("分段翻译 & 测试", out)
+
+    def test_mymemory_retries_direct_when_proxy_times_out(self) -> None:
+        translator = DefaultTranslator(_make_config(translate_provider="mymemory"))
+        with (
+            mock.patch(
+                "x_voice.translator._translate_mymemory",
+                side_effect=[TimeoutError("handshake timeout"), "直连翻译成功"],
+            ) as mm,
+            mock.patch("x_voice.translator.time.monotonic", return_value=100.0),
+            mock.patch("x_voice.translator.time.sleep"),
+        ):
+            result = translator.translate_to_zh("Hello world", source_lang="en")
+        self.assertEqual(result, "直连翻译成功")
+        self.assertEqual(mm.call_count, 2)
+        self.assertEqual(mm.call_args_list[0].kwargs["proxy_url"], "http://localhost:10809")
+        self.assertEqual(mm.call_args_list[1].kwargs["proxy_url"], "")
+
+    def test_translate_mymemory_passes_de_email_param(self) -> None:
+        fake_resp = {"responseStatus": 200, "responseData": {"translatedText": "带邮箱翻译"}}
+        captured_urls: list[str] = []
+
+        def fake_open_json(req, proxy_url="", timeout=10.0):
+            captured_urls.append(req.full_url)
+            return fake_resp
+
+        with mock.patch("x_voice.translator._open_json", side_effect=fake_open_json):
+            out = _translate_mymemory("Hello", source_lang="en", email="user1@example.com")
+        self.assertEqual(out, "带邮箱翻译")
+        self.assertIn("de=user1%40example.com", captured_urls[0])
+
+    def test_mymemory_rotates_to_next_email_when_quota_exhausted(self) -> None:
+        translator = DefaultTranslator(
+            _make_config(
+                translate_provider="mymemory",
+                mymemory_emails=("first@example.com", "second@example.com"),
+            )
+        )
+        with (
+            mock.patch(
+                "x_voice.translator._translate_mymemory",
+                side_effect=[
+                    RuntimeError("MyMemory daily quota finished"),
+                    "第二个邮箱翻译成功",
+                    "继续使用第二个邮箱",
+                ],
+            ) as mm,
+            mock.patch("x_voice.translator.time.monotonic", return_value=100.0),
+            mock.patch("x_voice.translator.time.sleep"),
+        ):
+            self.assertEqual(translator.translate_to_zh("First"), "第二个邮箱翻译成功")
+            self.assertEqual(translator.translate_to_zh("Second"), "继续使用第二个邮箱")
+
+        self.assertEqual(mm.call_count, 3)
+        self.assertEqual(mm.call_args_list[0].kwargs["email"], "first@example.com")
+        self.assertEqual(mm.call_args_list[1].kwargs["email"], "second@example.com")
+        self.assertEqual(mm.call_args_list[2].kwargs["email"], "second@example.com")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,8 @@ _EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE00-\uFE0F\u200D]
 _WHITESPACE_RE = re.compile(r"\s+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
 _KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
-_LETTER_OR_CJK_RE = re.compile(r"[A-Za-z\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff]")
+_HANGUL_RE = re.compile(r"[\uac00-\ud7af\u1100-\u11ff]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
 
 
 @dataclass(frozen=True)
@@ -58,17 +59,29 @@ def clean_text(raw_text: str, strip_leading_mentions: bool = False) -> str:
 
 
 def detect_language(text: str, declared_lang: str = "") -> str:
-    """Detect whether text is Chinese, Japanese, or other (defaulting to English)."""
+    """Detect whether text is Chinese, Japanese, Korean, or other (defaulting to English)."""
+    decl = declared_lang.lower()
     kana_chars = len(_KANA_RE.findall(text))
-    if kana_chars >= 2 or declared_lang.lower().startswith("ja"):
+    hangul_chars = len(_HANGUL_RE.findall(text))
+    cjk_chars = len(_CJK_RE.findall(text))
+    latin_chars = len(_LATIN_RE.findall(text))
+
+    if kana_chars >= 1:
         return "ja"
 
-    cjk_chars = len(_CJK_RE.findall(text))
-    total_alpha = len(_LETTER_OR_CJK_RE.findall(text))
-    if cjk_chars >= 3 or (total_alpha > 0 and cjk_chars / total_alpha >= 0.15):
+    if hangul_chars >= 2 or (decl.startswith("ko") and hangul_chars >= 1):
+        return "ko"
+
+    total_alpha = cjk_chars + latin_chars + kana_chars + hangul_chars
+    if cjk_chars > 0 and total_alpha > 0:
+        cjk_ratio = cjk_chars / total_alpha
+        if cjk_ratio >= 0.35 or (cjk_chars >= 1 and latin_chars <= 3):
+            return "zh"
+        if decl.startswith("zh") and cjk_chars >= 2:
+            return "zh"
+    elif decl.startswith("zh") and cjk_chars > 0:
         return "zh"
-    if declared_lang.lower().startswith("zh"):
-        return "zh"
+
     return "en"
 
 
@@ -164,7 +177,7 @@ def build_speech_item(
     translated = body_translated or quoted_translated
 
     combined = f"{body_text} {quoted_text}".strip()
-    target_lang = detect_language(combined, "zh" if translated else tweet.lang)
+    target_lang = "zh" if translated else detect_language(combined, tweet.lang)
     voice = _voice_for_lang(target_lang, config)
 
     author = tweet.author_name or tweet.author_screen_name or "Someone"

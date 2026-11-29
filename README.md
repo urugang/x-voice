@@ -159,7 +159,8 @@ uv run x-voice --daemon
 | `X_VOICE_VOICE_JA` | `ja-JP-NanamiNeural` | `ja-JP-NanamiNeural` | 日文 TTS 音色（关闭翻译或回退原文时使用） |
 | `X_VOICE_RATE` | `+10%` | `+10%` | TTS 语速 |
 | `X_VOICE_TRANSLATE` | `true` | `true` | 是否将非中文内容自动翻译为简体中文 |
-| `X_VOICE_TRANSLATE_PROVIDER` | `auto` | `auto` | `auto`（有 LLM Key 走 OpenAI，否则走 Google）/ `google` / `openai` / `none` |
+| `X_VOICE_TRANSLATE_PROVIDER` | `auto` | `auto` | `auto`（有 LLM Key 走 OpenAI；否则优先 Google，429 时自动回退 MyMemory）/ `google` / `mymemory` / `openai` / `none` |
+| `X_VOICE_MYMEMORY_EMAILS` | 空 | 注释 | 可选：MyMemory 联系邮箱（支持逗号分隔多个），额度提升至 ~5 万字符/天并在耗尽/429 时自动轮换下一个（也支持单数 `X_VOICE_MYMEMORY_EMAIL`） |
 | `X_VOICE_LLM_BASE_URL` | `https://api.openai.com/v1` | 注释 | OpenAI 兼容接口 Base URL（如 DeepSeek / Ollama） |
 | `X_VOICE_LLM_API_KEY` | 空 | 注释 | OpenAI 兼容接口密钥（也读取 `OPENAI_API_KEY`） |
 | `X_VOICE_LLM_MODEL` | `gpt-4o-mini` | 注释 | OpenAI 兼容模型名称 |

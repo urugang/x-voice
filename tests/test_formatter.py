@@ -42,8 +42,15 @@ class FormatterTests(unittest.TestCase):
     def test_detect_language_zh_ja_and_en(self) -> None:
         self.assertEqual(detect_language("今天开源了一个新项目 LLM"), "zh")
         self.assertEqual(detect_language("好評販売中！今年の冬はモスでごほうび"), "ja")
+        self.assertEqual(detect_language("新作発表の件"), "ja")
+        self.assertEqual(detect_language("反向操作妻子的闺蜜", "ja"), "zh")
+        self.assertEqual(
+            detect_language("Why 华为 and ByteDance are investing heavily in AI infrastructure today", "en"),
+            "en",
+        )
         self.assertEqual(detect_language("New open source release today", "en"), "en")
-        self.assertEqual(detect_language("Hi", "zh-cn"), "zh")
+        self.assertEqual(detect_language("OpenAI 发布 ChatGPT Mac 版", "zh-cn"), "zh")
+        self.assertEqual(detect_language("Hi", "zh-cn"), "en")
 
     def test_build_speech_item_skips_empty_url_only_tweet(self) -> None:
         tweet = TweetItem(
